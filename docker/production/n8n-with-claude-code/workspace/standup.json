@@ -1,0 +1,453 @@
+{
+  "name": "Standup MCP Server",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -128,
+        -176
+      ],
+      "id": "62d23e55-e081-49af-8091-bef3095a6e1a",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "url": "https://api.github.com/repos/phovv/n8n-ai/commits",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "since",
+              "value": "={{$now.minus({days:1}).toISO()}}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        96,
+        -128
+      ],
+      "id": "aa905d62-7dc3-4973-b83e-376c5d363d57",
+      "name": "GitHub Commit"
+    },
+    {
+      "parameters": {
+        "url": "https://dev.zigexn.vn/issues.json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "assigned_to_id",
+              "value": "me"
+            },
+            {
+              "name": "updated_on",
+              "value": "={{ '>=' + new Date().toISOString().slice(0, 10) }}"
+            },
+            {
+              "name": "status_id",
+              "value": "open"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Redmine-API-Key",
+              "value": "YOUR_REDMINE_API_KEY"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        96,
+        256
+      ],
+      "id": "9604bc49-2ebc-497e-9750-c8f85cfe03e3",
+      "name": "Redmine Issues",
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "YOUR_REDMINE_CREDENTIAL_ID",
+          "name": "Redmine Basic Auth"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -128,
+        16
+      ],
+      "id": "d5d55f6f-3315-4e2d-9a18-a436b1ae1fbe",
+      "name": "Execute workflow"
+    },
+    {
+      "parameters": {
+        "resource": "channel",
+        "operation": "history",
+        "channelId": {
+          "__rl": true,
+          "value": "YOUR_SLACK_CHANNEL_ID",
+          "mode": "list",
+          "cachedResultName": "testnotification"
+        },
+        "filters": {
+          "oldest": "2026-06-09T00:00:00"
+        }
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.5,
+      "position": [
+        96,
+        64
+      ],
+      "id": "52f1acc2-b655-4153-a31f-ebc5ea41d9ea",
+      "name": "Slack Read Message",
+      "webhookId": "b7972dcc-82b0-46b6-95ab-3aa440b27373",
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL_ID",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== SAFE GET ITEMS =====\n\nfunction safe(nodeName) {\n\n  try {\n\n    return $items(nodeName) || [];\n\n  } catch (e) {\n\n    return [];\n\n  }\n\n}\n\n\n\n// ===== LOAD DATA =====\n\nconst githubItems = safe('GitHub Commit');\n\nconst redmineRaw = safe('Redmine Issues');\n\nconst slackItems = safe('Slack Read Message');\n\n\n\n// Redmine thường nằm trong .json.issues\n\nconst redmineItems = (redmineRaw[0]?.json?.issues) || [];\n\n\n\n// ===== NORMALIZE =====\n\nconst rows = [];\n\n\n\n// GitHub\n\nfor (const item of githubItems) {\n\n  const msg = item.json?.commit?.message || item.json?.message || '';\n\n  if (!msg) continue;\n\n\n\n  rows.push({\n\n    source: 'GitHub',\n\n    title: msg.split('\\n')[0],\n\n    url: item.json?.html_url || ''\n\n  });\n\n}\n\n\n\n// Redmine\n\nfor (const item of redmineItems) {\n\n  rows.push({\n\n    source: 'Redmine',\n\n    title: `#${item.id} ${item.subject || ''}`,\n\n    url: ''\n\n  });\n\n}\n\n\n\n// Slack (lọc noise)\n\nfor (const item of slackItems) {\n\n  const json = item.json;\n\n\n\n  if (!json) continue;\n\n\n\n  // bỏ join / bot message\n\n  if (json.subtype === 'channel_join') continue;\n\n  if (json.subtype === 'bot_message') continue;\n\n\n\n  const text = json.text || '';\n\n  if (!text.trim()) continue;\n\n\n\n  rows.push({\n\n    source: 'Slack',\n\n    title: text,\n\n    url: ''\n\n  });\n\n}\n\n\n\n// ===== DEDUP =====\n\nconst seen = new Set();\n\nconst deduped = rows.filter(r => {\n\n  const key = r.source + '|' + r.title;\n\n  if (seen.has(key)) return false;\n\n  seen.add(key);\n\n  return true;\n\n});\n\n\n\n// ===== GROUP OUTPUT =====\n\nconst grouped = {\n\n  GitHub: [],\n\n  Redmine: [],\n\n  Slack: []\n\n};\n\n\n\nfor (const r of deduped) {\n\n  if (!grouped[r.source]) grouped[r.source] = [];\n\n  grouped[r.source].push(r);\n\n}\n\n\n\n// ===== FORMAT FINAL STRING =====\n\nlet activity = '';\n\n\n\nfor (const source of ['GitHub', 'Redmine', 'Slack']) {\n\n  const items = grouped[source];\n\n\n\n  if (!items || items.length === 0) continue;\n\n\n\n  activity += `${source}:\\n`;\n\n  activity += items.map(i => `- ${i.title}${i.url ? ` (${i.url})` : ''}`).join('\\n');\n\n  activity += '\\n\\n';\n\n}\n\n\n\nif (!activity.trim()) {\n\n  activity = 'No activity found in last run.';\n\n}\n\n\n\n// ===== OUTPUT =====\n\nreturn [\n\n  {\n\n    json: {\n\n      activity: activity.trim(),\n\n      stats: {\n\n        github: grouped.GitHub.length,\n\n        redmine: grouped.Redmine.length,\n\n        slack: grouped.Slack.length\n\n      }\n\n    }\n\n  }\n\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        320,
+        16
+      ],
+      "id": "7e8a2daf-1b55-4896-9fe1-387f77cdd871",
+      "name": "merge & format"
+    },
+    {
+      "parameters": {
+        "connectionMode": "docker",
+        "operation": "resumeSession",
+        "prompt": "=First, briefly summarize what I reported yesterday (from our previous conversation).\n\nThen, based on today's new activity below, write a new standup in this exact format:\n\n📋 Daily Standup — {{ $now.toFormat('yyyy-MM-dd') }}\n\nYesterday:\n- [from previous session memory]\n\nToday:\n- [from today's activity below]\n\nBlockers:\n- [any blockers, or \"None\"]\n\nToday's activity:\n{{ $json.activity }}",
+        "sessionId": "YOUR_CLAUDE_SESSION_ID",
+        "toolPermissions": {},
+        "options": {}
+      },
+      "type": "n8n-nodes-claude-code-cli.claudeCode",
+      "typeVersion": 1,
+      "position": [
+        544,
+        16
+      ],
+      "id": "69ab9ce3-af07-4600-8831-27e5cf392363",
+      "name": "Claude Code",
+      "credentials": {
+        "claudeCodeDockerApi": {
+          "id": "YOUR_CLAUDE_CODE_CREDENTIAL_ID",
+          "name": "Claude Code Local account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "YOUR_SLACK_CHANNEL_ID",
+          "mode": "list",
+          "cachedResultName": "testnotification"
+        },
+        "text": "=🤖 Daily Standup  {{ $json.result || $json.output || $json.text }}",
+        "otherOptions": {}
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.5,
+      "position": [
+        768,
+        16
+      ],
+      "id": "6daf0e0e-cf1f-474a-bfba-07a65647556b",
+      "name": "Send a message",
+      "webhookId": "6c96caea-232c-44d0-8252-07cb43a7dd54",
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL_ID",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "run-standup-test",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -128,
+        208
+      ],
+      "id": "eaaeefae-9ddf-4ef1-bf11-5fa1cb3da862",
+      "name": "Webhook",
+      "webhookId": "e2f27cee-672c-4df7-a9aa-40958d6f6a14"
+    },
+    {
+      "parameters": {
+        "path": "run-standup"
+      },
+      "id": "df6fd305-c595-4890-b482-f93b87f27aac",
+      "name": "MCP Server Trigger",
+      "type": "@n8n/n8n-nodes-langchain.mcpTrigger",
+      "typeVersion": 2,
+      "position": [
+        352,
+        672
+      ],
+      "webhookId": "standup-mcp-server",
+      "notes": "Exposes an MCP endpoint. Production URL is shown on the node (e.g. http://localhost:5678/mcp/run-standup). Activate the workflow, then `claude mcp add --transport http n8n-standup <that URL>`."
+    },
+    {
+      "parameters": {
+        "description": "Run today's standup: gather GitHub/Redmine/Slack activity, summarize with Claude, and post to Slack. Call this when the user says 'run my standup'.",
+        "workflowId": {
+          "__rl": true,
+          "value": "p4rKajOuwBNJzjxK",
+          "mode": "id",
+          "cachedResultUrl": "/workflow/p4rKajOuwBNJzjxK"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "id": "2d403830-199b-4f3d-9185-815ed31f028d",
+      "name": "run_standup_workflow",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        576,
+        864
+      ],
+      "notes": "Set workflowId to your Standup workflow (mode 'From list' is easiest in the UI). That Standup workflow MUST have a 'When Executed by Another Workflow' (Execute Workflow Trigger) node."
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "p4rKajOuwBNJzjxK",
+          "mode": "id",
+          "cachedResultUrl": "/workflow/p4rKajOuwBNJzjxK"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        -128,
+        384
+      ],
+      "id": "cb82c05b-429d-4bdc-b0e0-8637cf46e6da",
+      "name": "Executed by Another Workflow"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "GitHub Commit",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Redmine Issues",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Slack Read Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Redmine Issues": {
+      "main": [
+        [
+          {
+            "node": "merge & format",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GitHub Commit": {
+      "main": [
+        [
+          {
+            "node": "merge & format",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute workflow": {
+      "main": [
+        [
+          {
+            "node": "Slack Read Message",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "GitHub Commit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack Read Message": {
+      "main": [
+        [
+          {
+            "node": "merge & format",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "merge & format": {
+      "main": [
+        [
+          {
+            "node": "Claude Code",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude Code": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Slack Read Message",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "GitHub Commit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "run_standup_workflow": {
+      "ai_tool": [
+        [
+          {
+            "node": "MCP Server Trigger",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "GitHub Commit",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Slack Read Message",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Redmine Issues",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "925fa74b-23c8-4f1e-92f0-a4e60a2e6cce",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "YOUR_N8N_INSTANCE_ID"
+  },
+  "nodeGroups": [],
+  "id": "p4rKajOuwBNJzjxK",
+  "tags": []
+}
