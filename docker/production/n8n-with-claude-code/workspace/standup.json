@@ -156,6 +156,19 @@
     },
     {
       "parameters": {
+        "jsCode": "// Output-validation gate (Level-6 backpressure).\n// Mirrors harness/validate-output.mjs and is covered by harness/validate-output.test.mjs.\n// Throws on a malformed standup payload so this n8n run fails RED (visible in the\n// execution log) instead of letting Claude/Slack post garbage downstream.\nfor (const item of items) {\n  const j = (item && item.json) || {};\n  if (typeof j.activity !== 'string' || j.activity.trim() === '') {\n    throw new Error('Standup validation failed: \"activity\" is missing or empty');\n  }\n  const s = j.stats;\n  if (!s || ['github', 'redmine', 'slack'].some((k) => typeof s[k] !== 'number')) {\n    throw new Error('Standup validation failed: \"stats\" is malformed');\n  }\n}\nreturn items;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        432,
+        144
+      ],
+      "id": "a1b2c3d4-0000-4000-8000-validate0001",
+      "name": "Validate Activity"
+    },
+    {
+      "parameters": {
         "connectionMode": "docker",
         "operation": "resumeSession",
         "prompt": "=First, briefly summarize what I reported yesterday (from our previous conversation).\n\nThen, based on today's new activity below, write a new standup in this exact format:\n\n📋 Daily Standup — {{ $now.toFormat('yyyy-MM-dd') }}\n\nYesterday:\n- [from previous session memory]\n\nToday:\n- [from today's activity below]\n\nBlockers:\n- [any blockers, or \"None\"]\n\nToday's activity:\n{{ $json.activity }}",
@@ -370,7 +383,7 @@
       "main": [
         [
           {
-            "node": "Claude Code",
+            "node": "Validate Activity",
             "type": "main",
             "index": 0
           }
@@ -430,6 +443,17 @@
           },
           {
             "node": "Redmine Issues",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Activity": {
+      "main": [
+        [
+          {
+            "node": "Claude Code",
             "type": "main",
             "index": 0
           }

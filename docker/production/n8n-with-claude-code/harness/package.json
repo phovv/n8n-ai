@@ -1,0 +1,12 @@
+{
+  "name": "standup-harness",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Level-6 harness for the N8N standup bot: validation + tests + CI gate (zero runtime dependencies — runs on plain Node 18+)",
+  "scripts": {
+    "validate": "node validate.mjs ../workspace/standup.json",
+    "test": "node --test",
+    "check": "npm run validate && npm test"
+  }
+}

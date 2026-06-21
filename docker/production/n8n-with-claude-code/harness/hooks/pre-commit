@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+#
+# Pre-commit gate for the standup bot. Runs the same validation + tests as CI, but
+# only when a commit actually touches the bot — so it stays out of the way of
+# unrelated work on the rest of the repo.
+#
+# Install (from repo root):
+#   ln -sf ../../docker/production/n8n-with-claude-code/harness/hooks/pre-commit .git/hooks/pre-commit
+# or copy it:
+#   cp docker/production/n8n-with-claude-code/harness/hooks/pre-commit .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+#
+set -euo pipefail
+
+BOT_PATH="docker/production/n8n-with-claude-code/"
+HARNESS_DIR="docker/production/n8n-with-claude-code/harness"
+
+# Only run if staged files touch the bot.
+# NB: avoid `... | grep -q` here — under `set -o pipefail`, grep -q closes the pipe
+# early, git gets SIGPIPE (exit 141), and the pipeline reads as non-zero, which would
+# make this guard wrongly skip the gate. Read all input, then test the captured value.
+CHANGED="$(git diff --cached --name-only | grep "^${BOT_PATH}" || true)"
+if [ -z "$CHANGED" ]; then
+  exit 0
+fi
+
+echo "▶ standup bot changed — running harness gate (validate + tests)…"
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "${REPO_ROOT}/${HARNESS_DIR}"
+
+if ! npm run --silent validate; then
+  echo "✗ workflow/MCP validation failed — commit blocked." >&2
+  exit 1
+fi
+
+if ! npm test --silent; then
+  echo "✗ harness tests failed — commit blocked." >&2
+  exit 1
+fi
+
+echo "✓ harness gate passed."

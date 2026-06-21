@@ -1,0 +1,49 @@
+name: Standup Bot Harness
+
+# Level-6 backpressure gate for the Week-3 N8N standup bot.
+# Runs on every push/PR that touches the bot, and BLOCKS the merge if the workflow
+# is malformed, the merge & format logic regresses, or the deployed node drifts from
+# the tested module. Zero install step — the harness runs on plain Node.
+
+on:
+  push:
+    paths:
+      - "docker/production/n8n-with-claude-code/**"
+      - ".github/workflows/standup-harness.yml"
+  pull_request:
+    paths:
+      - "docker/production/n8n-with-claude-code/**"
+      - ".github/workflows/standup-harness.yml"
+
+defaults:
+  run:
+    working-directory: docker/production/n8n-with-claude-code/harness
+
+jobs:
+  harness:
+    name: Validate + Test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [20.x, 22.x]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      # Bonus: lightweight "type/syntax check" — every harness module must parse.
+      - name: Syntax check (node --check)
+        run: |
+          for f in *.mjs; do node --check "$f"; done
+
+      # Gate part 1: structural validation of standup.json + MCP config.
+      - name: Validate workflow + MCP config
+        run: npm run validate
+
+      # Gate part 2: unit tests, contract test, output-gate test.
+      - name: Run harness tests
+        run: npm test

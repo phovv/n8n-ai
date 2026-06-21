@@ -1,0 +1,13 @@
+{
+  "name": "standup-mcp-server",
+  "version": "1.0.0",
+  "description": "MCP server that exposes the N8N standup workflow as a Claude tool",
+  "type": "module",
+  "main": "mcp_standup_server.js",
+  "scripts": {
+    "start": "node mcp_standup_server.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0"
+  }
+}
