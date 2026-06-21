@@ -29,3 +29,7 @@ coverage/
 docker/production/claude-config
 .codegraph
 .codegraph.cache
+
+# Standup bot: runtime + secret artifacts (OAuth tokens, sessions, history, caches)
+docker/production/n8n-with-claude-code/claude-config/
+docker/production/n8n-with-claude-code/workspace/node_modules/
